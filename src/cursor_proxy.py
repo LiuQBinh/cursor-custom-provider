@@ -59,12 +59,14 @@ def cfg(key, env_name, default=""):
 
 PORT = int(cfg("port", "PORT", 8080))
 API_KEY = cfg("api_key", "API_KEY")
-TARGET_BASE_URL = cfg("target_base_url", "TARGET_BASE_URL", "https://router.bynara.id/v1")
+TARGET_BASE_URL = cfg("target_base_url", "TARGET_BASE_URL", "https://router.bynara.id/v1").rstrip("/")
 MODEL_PREFIX = cfg("model_prefix", "MODEL_PREFIX", "nry-")
 NGROK_AUTHTOKEN = cfg("ngrok_authtoken", "NGROK_AUTHTOKEN")
 NGROK_DOMAIN = cfg("ngrok_domain", "NGROK_DOMAIN")
 PROXY_SECRET = cfg("proxy_secret", "PROXY_SECRET")
 RATE_LIMIT_PER_MIN = int(cfg("rate_limit_per_min", "RATE_LIMIT_PER_MIN", 0))
+TUNNEL_PROVIDER = str(cfg("tunnel_provider", "TUNNEL_PROVIDER", "ngrok")).strip().lower()
+PUBLIC_URL = str(cfg("public_url", "PUBLIC_URL", "")).strip().rstrip("/")
 
 ssh_process = None
 public_url = None
@@ -280,8 +282,13 @@ def _show_ready(url, provider_name):
 
 def start_tunnel():
     global ssh_process, public_url, startup_spinner
-    
-    provider = config.get("tunnel_provider", "ngrok").lower()
+
+    provider = TUNNEL_PROVIDER
+    if provider in ("none", "direct", "ddns", "off"):
+        public_url = PUBLIC_URL or f"http://127.0.0.1:{PORT}"
+        _show_ready(public_url, "direct")
+        return
+
     startup_spinner = ui.Spinner(f"Starting {provider} tunnel...")
     startup_spinner.start()
     
@@ -709,11 +716,12 @@ class BynaraProxyHandler(http.server.BaseHTTPRequestHandler):
             log_to_file(f"[POST] 404 Not Found for path: {self.path}")
 
 def run():
-    provider = config.get("tunnel_provider", "ngrok").lower()
+    provider = TUNNEL_PROVIDER
     auth_status = "Enabled" if PROXY_SECRET else "DISABLED"
     ui.box("Configuration", [
         f"Port:            {PORT}",
         f"Tunnel:          {provider}",
+        f"Public URL:      {PUBLIC_URL or '(tunnel)'}",
         f"Provider:        {TARGET_BASE_URL}",
         f"Model prefix:    {MODEL_PREFIX or '(none)'}",
         f"Authentication:  {auth_status}",

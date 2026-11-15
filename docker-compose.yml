@@ -2,15 +2,35 @@ services:
   cursor-proxy:
     build: .
     container_name: cursor-custom-provider
-    ports:
-      - "11235:11235"
+    expose:
+      - "8080"
     volumes:
       - ./config.json:/app/config.json:ro
       - ./logs:/app/logs
     environment:
-      PORT: "11235"
+      PORT: "8080"
       # LM Studio stays on the Windows host. 127.0.0.1 inside the container is not the host.
       TARGET_BASE_URL: http://host.docker.internal:1234/v1
+      TUNNEL_PROVIDER: none
+      PUBLIC_URL: ${PUBLIC_URL:-http://your-domain.example.com}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    container_name: cursor-custom-provider-caddy
+    depends_on:
+      - cursor-proxy
+    ports:
+      - "80:80"
+      - "11235:11235"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

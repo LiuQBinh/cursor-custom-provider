@@ -1,0 +1,15 @@
+{
+	auto_https off
+}
+
+http://your-domain.example.com, http://:80 {
+	reverse_proxy cursor-proxy:8080 {
+		flush_interval -1
+	}
+}
+
+http://your-domain.example.com:11235, http://:11235 {
+	reverse_proxy cursor-proxy:8080 {
+		flush_interval -1
+	}
+}
