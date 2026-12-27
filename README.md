@@ -21,7 +21,7 @@ When **Override OpenAI Base URL** is enabled in Cursor IDE:
 
 ### Customizations added on top of upstream
 
-- **Highlighted, collapsible thinking (`details_code_open` default):** folds streamed `reasoning_content` / `reasoning` into an expanded dark card (`<details open><summary><code>💭 Thinking</code></summary>` + fenced `~~~~text` card + `*Thought for Xs*` timer) so reasoning stands out clearly while streaming and collapses with one click — plus 10 other configurable modes (`details_code`, `details_badge`, `callout`, `details_blockquote`, `details_open`, `details`, `blockquote`, `think_tags`, `plain`, `none`).
+- **Highlighted, collapsible thinking (`details_code` default):** folds streamed `reasoning_content` / `reasoning` into a collapsible dark card (`<details><summary><code>💭 Thinking</code></summary>` + fenced `~~~~text` card + `*Thought for Xs*` timer) so the chat stays compact while reasoning stands out clearly when expanded — plus 10 other configurable modes (`details_code_open`, `details_badge`, `callout`, `details_blockquote`, `details_open`, `details`, `blockquote`, `think_tags`, `plain`, `none`).
 - **Tool-call & stream-safe closing:** automatically closes `</details>` before `content`, `tool_calls`, `finish_reason`, or `[DONE]` so Agent mode tool calls never break.
 - **Clean multi-turn history:** strips proxy-injected thinking wrappers from prior `assistant` messages before forwarding to the backend, keeping context clean and preserving KV cache hits.
 - **Default reasoning effort injection:** injects `default_reasoning_effort` (e.g. `high` / `xhigh`) only when the client omits thinking controls (`reasoning_effort`, `reasoning`, `enable_thinking`, `reasoning_budget`, and `chat_template_kwargs`).
@@ -54,7 +54,7 @@ Internet / Cursor IDE / Browser
    Response pipeline (18080 -> 18081 -> Cursor):
     1. Read SSE chunks from Basalt (delta.reasoning_content, delta.content, tool_calls)
     2. Fold reasoning_content into delta.content using reasoning_display
-       (default: <details open><summary><code>💭 Thinking</code></summary> + ~~~~text card)
+       (default: <details><summary><code>💭 Thinking</code></summary> + ~~~~text card)
     3. Auto-close </details> cleanly before content, tool_calls, finish_reason, or [DONE]
     4. Stream chunked SSE directly to Cursor with TCP_NODELAY & no proxy buffering
 ```
@@ -101,7 +101,7 @@ cp config.json.example config.json
   "ngrok_domain": "",
   "proxy_secret": "<YOUR_BASALT_API_KEY_OR_CUSTOM_SECRET>",
   "rate_limit_per_min": 0,
-  "reasoning_display": "details_code_open",
+  "reasoning_display": "details_code",
   "default_reasoning_effort": "high",
   "path_prefix": "/cursor-custom-provider"
 }
@@ -174,15 +174,15 @@ All keys in `config.json` can also be overridden via environment variables (usef
 | `tunnel_provider` | `TUNNEL_PROVIDER` | `ngrok` | `none` / `direct` (Tailscale Funnel, Caddy, reverse proxy), `ngrok`, `cloudflare`, or `pinggy`. |
 | `public_url` | `PUBLIC_URL` | `""` | Public URL printed in the startup banner when `tunnel_provider` is `none`. |
 | `path_prefix` | `PATH_PREFIX` | `/cursor-custom-provider` | Optional URL path prefix stripped by the proxy so both `/v1/...` and `/cursor-custom-provider/v1/...` work. |
-| `reasoning_display` | `REASONING_DISPLAY` | `details_code_open` | Thinking rendering mode in Cursor / Grok Build (see table below). |
+| `reasoning_display` | `REASONING_DISPLAY` | `details_code` | Thinking rendering mode in Cursor / Grok Build (see table below). |
 | `default_reasoning_effort` | `DEFAULT_REASONING_EFFORT` | `""` | Default `reasoning_effort` (`high`, `xhigh`, `low`, etc.) injected when the client omits thinking parameters. |
 
 ### `reasoning_display` Modes
 
 | Mode | Output format | Behavior in Cursor / Grok Build |
 |---|---|---|
-| `details_code_open` *(default)* | `<details open><summary><code>💭 Thinking</code></summary>` + `~~~~text` card + timer | Highlighted dark card expanded live while streaming; click badge to collapse. |
-| `details_code` | `<details><summary><code>💭 Thinking</code></summary>` + `~~~~text` card + timer | Same highlighted card + timer, collapsed by default. |
+| `details_code` *(default)* | `<details><summary><code>💭 Thinking</code></summary>` + `~~~~text` card + timer | Highlighted dark card + timer, collapsed by default; click badge to expand. |
+| `details_code_open` | `<details open><summary><code>💭 Thinking</code></summary>` + `~~~~text` card + timer | Same highlighted card expanded live while streaming; click badge to collapse. |
 | `details_badge` | `<details><summary><strong>💭 Thinking</strong> <code>reasoning</code></summary>` + `> ...` + timer + `---` | Collapsible block with bold/badge header, accented blockquote, and divider. |
 | `callout` | `> **\`💭 Thinking\`**` + `> ...` + timer + `---` | Always-visible highlighted callout with badge header and horizontal divider. |
 | `details_blockquote` | `<details><summary>Thinking</summary>` + `> ...` | Minimal collapsible block with dimmed blockquote inside. |

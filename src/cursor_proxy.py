@@ -68,7 +68,7 @@ PROXY_SECRET = cfg("proxy_secret", "PROXY_SECRET")
 RATE_LIMIT_PER_MIN = int(cfg("rate_limit_per_min", "RATE_LIMIT_PER_MIN", 0))
 TUNNEL_PROVIDER = str(cfg("tunnel_provider", "TUNNEL_PROVIDER", "ngrok")).strip().lower()
 PUBLIC_URL = str(cfg("public_url", "PUBLIC_URL", "")).strip().rstrip("/")
-REASONING_DISPLAY = str(cfg("reasoning_display", "REASONING_DISPLAY", "details_code_open")).strip().lower()
+REASONING_DISPLAY = str(cfg("reasoning_display", "REASONING_DISPLAY", "details_code")).strip().lower()
 DEFAULT_REASONING_EFFORT = str(cfg("default_reasoning_effort", "DEFAULT_REASONING_EFFORT", "")).strip().lower()
 _raw_path_prefix = str(cfg("path_prefix", "PATH_PREFIX", "/cursor-custom-provider")).strip().strip("/")
 PATH_PREFIX = f"/{_raw_path_prefix}" if _raw_path_prefix else ""
@@ -515,7 +515,7 @@ def _format_reasoning_close(mode, state, before_content=True):
 
 def fold_reasoning_into_content(obj, state, mode=None):
     """Copy reasoning tokens into content so Cursor paints them as they arrive."""
-    mode = (mode or REASONING_DISPLAY or "details_code_open").lower()
+    mode = (mode or REASONING_DISPLAY or "details_code").lower()
     if obj.get("usage") is not None:
         state["usage"] = obj["usage"]
     choices = obj.get("choices")
@@ -581,7 +581,7 @@ class ReasoningToThink:
 
     def __init__(self, mode=None):
         self.buf = b""
-        self.mode = (mode or REASONING_DISPLAY or "details_code_open").lower()
+        self.mode = (mode or REASONING_DISPLAY or "details_code").lower()
         self.state = {"in_reasoning": False}
 
     def feed(self, chunk):
