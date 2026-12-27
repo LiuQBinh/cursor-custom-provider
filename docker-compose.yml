@@ -1,7 +1,7 @@
 services:
   cursor-proxy:
     build: .
-    container_name: ccb
+    container_name: cursor-custom-provider
     expose:
       - "8080"
     volumes:
@@ -19,7 +19,7 @@ services:
 
   caddy:
     image: caddy:2
-    container_name: ccb-caddy
+    container_name: cursor-custom-provider-caddy
     depends_on:
       - cursor-proxy
     ports:

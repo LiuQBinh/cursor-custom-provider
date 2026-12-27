@@ -70,7 +70,7 @@ TUNNEL_PROVIDER = str(cfg("tunnel_provider", "TUNNEL_PROVIDER", "ngrok")).strip(
 PUBLIC_URL = str(cfg("public_url", "PUBLIC_URL", "")).strip().rstrip("/")
 REASONING_DISPLAY = str(cfg("reasoning_display", "REASONING_DISPLAY", "details_badge")).strip().lower()
 DEFAULT_REASONING_EFFORT = str(cfg("default_reasoning_effort", "DEFAULT_REASONING_EFFORT", "")).strip().lower()
-_raw_path_prefix = str(cfg("path_prefix", "PATH_PREFIX", "/cursor-custom-provider")).strip().strip("/")
+_raw_path_prefix = str(cfg("path_prefix", "PATH_PREFIX", "/ccp")).strip().strip("/")
 PATH_PREFIX = f"/{_raw_path_prefix}" if _raw_path_prefix else ""
 
 ssh_process = None
