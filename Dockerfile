@@ -12,5 +12,5 @@ RUN apt-get update \
 WORKDIR /app
 COPY src ./src
 
-EXPOSE 11235
+EXPOSE 8080
 CMD ["python", "-u", "src/cursor_proxy.py"]

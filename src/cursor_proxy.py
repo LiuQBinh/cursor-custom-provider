@@ -1,4 +1,5 @@
 import http.server
+import hmac
 import socket
 import urllib.request
 import urllib.error
@@ -638,7 +639,7 @@ def cleanup():
 
 class ProxyHTTPServer(http.server.ThreadingHTTPServer):
     def handle_error(self, request, client_address):
-        err = sys.exception()
+        err = sys.exc_info()[1]
         if isinstance(err, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
             log_to_file(f"[Conn] {client_address[0]} closed the connection")
             return
@@ -688,7 +689,7 @@ class BynaraProxyHandler(http.server.BaseHTTPRequestHandler):
             token = ""
             if auth.lower().startswith("bearer "):
                 token = auth[7:].strip()
-            if token != PROXY_SECRET:
+            if not hmac.compare_digest(token, PROXY_SECRET):
                 log_to_file(f"[Auth] Invalid secret from {client_ip}")
                 self._send_json_error(401, "Unauthorized", f"[Auth] 401 Invalid secret from {client_ip}")
                 return False

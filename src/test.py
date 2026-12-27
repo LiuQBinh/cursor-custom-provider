@@ -25,7 +25,7 @@ except Exception:
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))      # src/
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)                   # repository root
 CONFIG_PATH = os.path.join(PROJECT_ROOT, "config.json")
-REQUIRED_KEYS = ["port", "target_base_url", "api_key", "model_prefix", "proxy_secret"]
+REQUIRED_KEYS = ["port", "target_base_url", "api_key", "proxy_secret"]
 
 
 def check(description, condition):
