@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validation script for cursor-custom-provider.
+"""Validation script for CCB.
 
 Run without arguments to validate config.json:
     python src/test.py
@@ -149,7 +149,7 @@ def test_live():
 
 
 def main():
-    print("cursor-custom-provider validation")
+    print("CCB validation")
     print("=================================")
 
     config_ok = validate_config()

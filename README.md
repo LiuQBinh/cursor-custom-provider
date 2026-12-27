@@ -1,8 +1,8 @@
-# Cursor Custom Provider — Visible Thinking Fork
+# CCB — Visible Thinking Fork
 
 > *Nghèo, không đủ ngân sách Grok Build (Cursor) nên tự host local để dùng.*
 
-![cursor-custom-provider Banner](assets/banner.png)
+![CCB Banner](assets/banner.png)
 
 > [!IMPORTANT]
 > **Fork Notice:** This repository is a fork of [`xFurti/cursor-custom-provider`](https://github.com/xFurti/cursor-custom-provider), customized to **display model thinking/reasoning tokens inside Cursor IDE** and route cleanly alongside local inference servers such as **Basalt** via **Tailscale Funnel** (or Caddy / ngrok).
@@ -30,7 +30,7 @@ When **Override OpenAI Base URL** is enabled in Cursor IDE:
 
 ---
 
-## Proxy Flow (`Basalt <-> cursor-custom-provider`)
+## Proxy Flow (`Basalt <-> CCB`)
 
 ```text
 Internet / Cursor IDE / Browser
@@ -38,7 +38,7 @@ Internet / Cursor IDE / Browser
               ▼
    Tailscale Funnel (HTTPS :443)
     ├── /                        ──► http://127.0.0.1:18080  (Basalt native Web UI & API)
-    └── /cursor-custom-provider  ──► http://127.0.0.1:18081  (cursor-custom-provider proxy)
+    └── /cursor-custom-provider  ──► http://127.0.0.1:18081  (CCB proxy)
                                                 │
            ┌────────────────────────────────────┘
            ▼
@@ -132,7 +132,7 @@ cp config.json.example config.json
 # Default: route everything to Basalt (18080)
 tailscale funnel --bg --https=443 --set-path=/ http://127.0.0.1:18080
 
-# Subpath: route Cursor custom provider requests to the proxy (18081)
+# Subpath: route CCB requests to the proxy (18081)
 tailscale funnel --bg --https=443 --set-path=/cursor-custom-provider http://127.0.0.1:18081
 
 # Verify active Funnel routes
