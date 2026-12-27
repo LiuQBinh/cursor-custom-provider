@@ -1,6 +1,6 @@
 # Cursor Custom Provider — Visible Thinking Fork
 
-> *Nghèo, không đủ ngân sách Cursor nên tự host local để dùng.*
+> *Nghèo, không đủ ngân sách Grok Build (Cursor) nên tự host local để dùng.*
 
 ![cursor-custom-provider Banner](assets/banner.png)
 
