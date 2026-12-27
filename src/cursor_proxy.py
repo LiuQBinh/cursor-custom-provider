@@ -68,7 +68,7 @@ PROXY_SECRET = cfg("proxy_secret", "PROXY_SECRET")
 RATE_LIMIT_PER_MIN = int(cfg("rate_limit_per_min", "RATE_LIMIT_PER_MIN", 0))
 TUNNEL_PROVIDER = str(cfg("tunnel_provider", "TUNNEL_PROVIDER", "ngrok")).strip().lower()
 PUBLIC_URL = str(cfg("public_url", "PUBLIC_URL", "")).strip().rstrip("/")
-REASONING_DISPLAY = str(cfg("reasoning_display", "REASONING_DISPLAY", "details_code")).strip().lower()
+REASONING_DISPLAY = str(cfg("reasoning_display", "REASONING_DISPLAY", "details_badge")).strip().lower()
 DEFAULT_REASONING_EFFORT = str(cfg("default_reasoning_effort", "DEFAULT_REASONING_EFFORT", "")).strip().lower()
 _raw_path_prefix = str(cfg("path_prefix", "PATH_PREFIX", "/cursor-custom-provider")).strip().strip("/")
 PATH_PREFIX = f"/{_raw_path_prefix}" if _raw_path_prefix else ""
@@ -470,12 +470,10 @@ def apply_default_reasoning_effort(body):
 
 
 def _reasoning_wrappers(mode):
-    if mode == "details_code_open":
-        return "<details open><summary><code>💭 Thinking</code></summary>\n\n~~~~text\n", "\n~~~~\n\n</details>\n\n", "\n~~~~\n\n</details>"
-    if mode == "details_code":
-        return "<details><summary><code>💭 Thinking</code></summary>\n\n~~~~text\n", "\n~~~~\n\n</details>\n\n", "\n~~~~\n\n</details>"
     if mode == "details_badge":
-        return "<details><summary><strong>💭 Thinking</strong> <code>reasoning</code></summary>\n\n> ", "\n\n</details>\n\n---\n\n", "\n\n</details>\n\n---"
+        return "<details><summary><code>💭 Thinking</code></summary>\n\n> ", "\n\n</details>\n\n", "\n\n</details>"
+    if mode == "details_badge_open":
+        return "<details open><summary><code>💭 Thinking</code></summary>\n\n> ", "\n\n</details>\n\n", "\n\n</details>"
     if mode == "callout":
         return "> **`💭 Thinking`**\n>\n> ", "\n\n---\n\n", "\n\n---"
     if mode == "details_blockquote":
@@ -498,14 +496,10 @@ def _format_reasoning_close(mode, state, before_content=True):
     elapsed = (time.monotonic() - start) if start is not None else None
     dur = f"Thought for {elapsed:.1f}s" if (elapsed is not None and elapsed >= 0.1) else ""
     tail = "\n\n" if before_content else ""
-    if mode in ("details_code_open", "details_code"):
+    if mode in ("details_badge", "details_badge_open"):
         if dur:
-            return f"\n~~~~\n\n*{dur}*\n\n</details>{tail}"
-        return f"\n~~~~\n\n</details>{tail}"
-    if mode == "details_badge":
-        if dur:
-            return f"\n>\n> — *{dur}*\n\n</details>\n\n---{tail}"
-        return f"\n\n</details>\n\n---{tail}"
+            return f"\n>\n> — *{dur}*\n\n</details>{tail}"
+        return f"\n\n</details>{tail}"
     if mode == "callout":
         if dur:
             return f"\n>\n> — *{dur}*\n\n---{tail}"
@@ -515,7 +509,7 @@ def _format_reasoning_close(mode, state, before_content=True):
 
 def fold_reasoning_into_content(obj, state, mode=None):
     """Copy reasoning tokens into content so Cursor paints them as they arrive."""
-    mode = (mode or REASONING_DISPLAY or "details_code").lower()
+    mode = (mode or REASONING_DISPLAY or "details_badge").lower()
     if obj.get("usage") is not None:
         state["usage"] = obj["usage"]
     choices = obj.get("choices")
@@ -552,10 +546,8 @@ def fold_reasoning_into_content(obj, state, mode=None):
                 state["in_reasoning"] = True
                 if "reasoning_start" not in state and not is_non_stream:
                     state["reasoning_start"] = time.monotonic()
-            if mode in ("blockquote", "callout", "details_badge", "details_blockquote", "details_open"):
+            if mode in ("blockquote", "callout", "details_badge", "details_badge_open", "details_blockquote", "details_open"):
                 pieces.append(reasoning.replace("\n", "\n> "))
-            elif mode in ("details_code", "details_code_open"):
-                pieces.append(reasoning.replace("~~~~", "~~~ ~"))
             else:
                 pieces.append(reasoning)
             state["saw_reasoning"] = True
@@ -581,7 +573,7 @@ class ReasoningToThink:
 
     def __init__(self, mode=None):
         self.buf = b""
-        self.mode = (mode or REASONING_DISPLAY or "details_code").lower()
+        self.mode = (mode or REASONING_DISPLAY or "details_badge").lower()
         self.state = {"in_reasoning": False}
 
     def feed(self, chunk):

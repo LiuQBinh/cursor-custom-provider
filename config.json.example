@@ -8,7 +8,7 @@
   "ngrok_domain": "your-static-domain.ngrok-free.app",
   "proxy_secret": "GENERATE_A_RANDOM_SECRET_HERE",
   "rate_limit_per_min": 30,
-  "reasoning_display": "details_code",
+  "reasoning_display": "details_badge",
   "default_reasoning_effort": "high",
   "path_prefix": "/cursor-custom-provider"
 }
