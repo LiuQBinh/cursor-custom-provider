@@ -1,9 +1,5 @@
 # Cursor Custom Provider — Visible Thinking Fork
 
-![Cursor IDE](https://img.shields.io/badge/Cursor_IDE-000000?style=for-the-badge&logo=cursor&logoColor=white)
-![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge)
-
 ![cursor-custom-provider Banner](assets/banner.png)
 
 > [!IMPORTANT]
