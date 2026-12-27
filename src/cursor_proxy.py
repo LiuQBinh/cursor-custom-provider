@@ -68,7 +68,7 @@ PROXY_SECRET = cfg("proxy_secret", "PROXY_SECRET")
 RATE_LIMIT_PER_MIN = int(cfg("rate_limit_per_min", "RATE_LIMIT_PER_MIN", 0))
 TUNNEL_PROVIDER = str(cfg("tunnel_provider", "TUNNEL_PROVIDER", "ngrok")).strip().lower()
 PUBLIC_URL = str(cfg("public_url", "PUBLIC_URL", "")).strip().rstrip("/")
-REASONING_DISPLAY = str(cfg("reasoning_display", "REASONING_DISPLAY", "details_blockquote")).strip().lower()
+REASONING_DISPLAY = str(cfg("reasoning_display", "REASONING_DISPLAY", "details_code_open")).strip().lower()
 DEFAULT_REASONING_EFFORT = str(cfg("default_reasoning_effort", "DEFAULT_REASONING_EFFORT", "")).strip().lower()
 _raw_path_prefix = str(cfg("path_prefix", "PATH_PREFIX", "/cursor-custom-provider")).strip().strip("/")
 PATH_PREFIX = f"/{_raw_path_prefix}" if _raw_path_prefix else ""
@@ -424,9 +424,9 @@ def start_tunnel():
     t.start()
 
 _INJECTED_THINKING_RE = re.compile(
-    r"<details(?:\s+open)?>\s*<summary>Thinking</summary>\n\n.*?\n\n</details>\s*|"
+    r"<details(?:\s+open)?>\s*<summary>(?:(?:<code>|<strong>)?(?:💭\s*)?Thinking(?:</code>|</strong>)?(?:\s*<code>reasoning</code>)?)</summary>\n\n.*?\n\n</details>(?:\s*---)?\s*|"
     r"<think>\n?.*?\n?</think>\s*|"
-    r"> \*Thinking\.\.\.\*\n(?:>[^\n]*\n)*\s*---\s*",
+    r"> (?:\*\*`💭 Thinking`\*\*|\*Thinking\.\.\.\*)\n(?:>[^\n]*\n)*\s*---\s*",
     re.DOTALL,
 )
 
@@ -470,6 +470,14 @@ def apply_default_reasoning_effort(body):
 
 
 def _reasoning_wrappers(mode):
+    if mode == "details_code_open":
+        return "<details open><summary><code>💭 Thinking</code></summary>\n\n~~~~text\n", "\n~~~~\n\n</details>\n\n", "\n~~~~\n\n</details>"
+    if mode == "details_code":
+        return "<details><summary><code>💭 Thinking</code></summary>\n\n~~~~text\n", "\n~~~~\n\n</details>\n\n", "\n~~~~\n\n</details>"
+    if mode == "details_badge":
+        return "<details><summary><strong>💭 Thinking</strong> <code>reasoning</code></summary>\n\n> ", "\n\n</details>\n\n---\n\n", "\n\n</details>\n\n---"
+    if mode == "callout":
+        return "> **`💭 Thinking`**\n>\n> ", "\n\n---\n\n", "\n\n---"
     if mode == "details_blockquote":
         return "<details><summary>Thinking</summary>\n\n> ", "\n\n</details>\n\n", "\n\n</details>"
     if mode == "details_open":
@@ -483,15 +491,37 @@ def _reasoning_wrappers(mode):
     return "", "\n\n", ""
 
 
+def _format_reasoning_close(mode, state, before_content=True):
+    """Build the closing wrapper for reasoning, including elapsed time on highlighted modes."""
+    _, close_before_content, close_at_end = _reasoning_wrappers(mode)
+    start = state.get("reasoning_start")
+    elapsed = (time.monotonic() - start) if start is not None else None
+    dur = f"Thought for {elapsed:.1f}s" if (elapsed is not None and elapsed >= 0.1) else ""
+    tail = "\n\n" if before_content else ""
+    if mode in ("details_code_open", "details_code"):
+        if dur:
+            return f"\n~~~~\n\n*{dur}*\n\n</details>{tail}"
+        return f"\n~~~~\n\n</details>{tail}"
+    if mode == "details_badge":
+        if dur:
+            return f"\n>\n> — *{dur}*\n\n</details>\n\n---{tail}"
+        return f"\n\n</details>\n\n---{tail}"
+    if mode == "callout":
+        if dur:
+            return f"\n>\n> — *{dur}*\n\n---{tail}"
+        return f"\n\n---{tail}"
+    return close_before_content if before_content else close_at_end
+
+
 def fold_reasoning_into_content(obj, state, mode=None):
     """Copy reasoning tokens into content so Cursor paints them as they arrive."""
-    mode = (mode or REASONING_DISPLAY or "details").lower()
+    mode = (mode or REASONING_DISPLAY or "details_code_open").lower()
     if obj.get("usage") is not None:
         state["usage"] = obj["usage"]
     choices = obj.get("choices")
     if not isinstance(choices, list):
         return
-    open_tag, close_before_content, close_at_end = _reasoning_wrappers(mode)
+    open_tag, _, _ = _reasoning_wrappers(mode)
     for choice in choices:
         delta = choice.get("delta")
         message = choice.get("message")
@@ -520,21 +550,27 @@ def fold_reasoning_into_content(obj, state, mode=None):
                 if open_tag:
                     pieces.append(open_tag)
                 state["in_reasoning"] = True
-            if mode in ("blockquote", "details_blockquote", "details_open"):
+                if "reasoning_start" not in state and not is_non_stream:
+                    state["reasoning_start"] = time.monotonic()
+            if mode in ("blockquote", "callout", "details_badge", "details_blockquote", "details_open"):
                 pieces.append(reasoning.replace("\n", "\n> "))
+            elif mode in ("details_code", "details_code_open"):
+                pieces.append(reasoning.replace("~~~~", "~~~ ~"))
             else:
                 pieces.append(reasoning)
             state["saw_reasoning"] = True
         if content:
             state["content_chars"] = state.get("content_chars", 0) + len(content)
             if state.get("in_reasoning"):
-                if close_before_content:
-                    pieces.append(close_before_content)
+                close_text = _format_reasoning_close(mode, state, before_content=True)
+                if close_text:
+                    pieces.append(close_text)
                 state["in_reasoning"] = False
             pieces.append(content)
         elif is_non_stream and state.get("in_reasoning"):
-            if close_at_end:
-                pieces.append(close_at_end)
+            close_text = _format_reasoning_close(mode, state, before_content=False)
+            if close_text:
+                pieces.append(close_text)
             state["in_reasoning"] = False
         if pieces:
             target["content"] = "".join(pieces)
@@ -545,7 +581,7 @@ class ReasoningToThink:
 
     def __init__(self, mode=None):
         self.buf = b""
-        self.mode = (mode or REASONING_DISPLAY or "details").lower()
+        self.mode = (mode or REASONING_DISPLAY or "details_code_open").lower()
         self.state = {"in_reasoning": False}
 
     def feed(self, chunk):
@@ -578,7 +614,7 @@ class ReasoningToThink:
         payload = stripped[5:].strip()
         if payload == b"[DONE]":
             if self.mode != "none" and self.state.get("in_reasoning"):
-                _, _, close_at_end = _reasoning_wrappers(self.mode)
+                close_at_end = _format_reasoning_close(self.mode, self.state, before_content=False)
                 self.state["in_reasoning"] = False
                 if close_at_end:
                     close_obj = {
@@ -609,8 +645,7 @@ class ReasoningToThink:
                 has_tools = isinstance(delta, dict) and bool(delta.get("tool_calls"))
                 has_finish = isinstance(ch0, dict) and ch0.get("finish_reason") is not None
                 if not has_reasoning and not has_content and (has_tools or has_finish):
-                    _, close_before_content, close_at_end = _reasoning_wrappers(self.mode)
-                    close_text = close_before_content if has_tools else close_at_end
+                    close_text = _format_reasoning_close(self.mode, self.state, before_content=has_tools)
                     self.state["in_reasoning"] = False
                     if close_text:
                         close_obj = {
