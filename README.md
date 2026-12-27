@@ -1,281 +1,214 @@
-# Cursor Custom Provider ![Version](https://img.shields.io/badge/version-1.0-blue)
-**Proxy for Custom AI Providers in Cursor IDE**
+# Cursor Custom Provider — Visible Thinking Fork
 
-> [!NOTE]
-> **v2 is in development and will be released soon.** This README describes the current 1.0 release.
-
-![Cursor AI](https://img.shields.io/badge/Cursor_AI-000000?style=for-the-badge&logo=cursor&logoColor=white)
+![Cursor IDE](https://img.shields.io/badge/Cursor_IDE-000000?style=for-the-badge&logo=cursor&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
-
+![License](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge)
 
 ![cursor-custom-provider Banner](assets/banner.png)
 
-A lightweight, self-contained proxy that allows **Cursor IDE** users to integrate OpenAI-compatible AI providers and custom models, bypassing native IDE restrictions.
+> [!IMPORTANT]
+> **Fork Notice:** This repository is a fork of [`xFurti/cursor-custom-provider`](https://github.com/xFurti/cursor-custom-provider), customized to **display model thinking/reasoning tokens inside Cursor IDE** and route cleanly alongside local inference servers such as **Basalt** via **Tailscale Funnel** (or Caddy / ngrok).
 
-> **Please Note:** This tool does NOT provide free models. You must bring your own provider account and a valid API key. The proxy simply routes Cursor's requests to your chosen endpoint, bypassing Cursor's built-in model restrictions.
+A lightweight, zero-dependency Python proxy for connecting OpenAI-compatible AI providers and local LLM engines to **Cursor IDE** (BYOK / Override OpenAI Base URL) with visible reasoning output.
 
 ---
 
-## Basalt + Tailscale Funnel Setup (Thinking Fix for Cursor)
+## Why this fork exists
 
-When using **Override OpenAI Base URL** (BYOK), Cursor currently hides native `reasoning_content` / `<think>` panels and omits `reasoning_effort` from outgoing requests. This proxy wraps **Basalt** (port `18080`) on port `18081` to make thinking visible and controllable inside Cursor while leaving Basalt's native UI and endpoints untouched at `/`.
+When **Override OpenAI Base URL** is enabled in Cursor IDE:
 
-### Proxy Flow (`Basalt <-> cursor-custom-provider`)
+1. **Thinking / reasoning is hidden** — Cursor currently drops or hides `delta.reasoning_content` (and strips `<think>...</think>` blocks without rendering a native Thought panel) on custom OpenAI-compatible endpoints.
+2. **`reasoning_effort` is omitted** — Cursor sends `reasoning_effort: null` to custom providers, so reasoning levels selected in the UI never reach the backend.
+3. **Private network & model-name restrictions** — Cursor blocks `localhost` / `127.0.0.1` and intercepts built-in model prefixes (`gpt-*`, `claude-*`, `glm-*`).
+
+### Customizations added on top of upstream
+
+- **Visible, collapsible thinking (`details_blockquote` default):** folds streamed `reasoning_content` / `reasoning` into a collapsible `<details><summary>Thinking</summary>` block with dimmed Markdown blockquote (`> `) text inside — plus 6 other configurable modes (`details_open`, `details`, `blockquote`, `think_tags`, `plain`, `none`).
+- **Tool-call & stream-safe closing:** automatically closes `</details>` before `content`, `tool_calls`, `finish_reason`, or `[DONE]` so Agent mode tool calls never break.
+- **Clean multi-turn history:** strips proxy-injected thinking wrappers from prior `assistant` messages before forwarding to the backend, keeping context clean and preserving KV cache hits.
+- **Default reasoning effort injection:** injects `default_reasoning_effort` (e.g. `high` / `xhigh`) only when the client omits thinking controls (`reasoning_effort`, `reasoning`, `enable_thinking`, `reasoning_budget`, and `chat_template_kwargs`).
+- **Path-prefix & direct reverse-proxy routing:** strips an optional `path_prefix` (default `/cursor-custom-provider`) and supports `tunnel_provider: "none"` so you can mount the proxy under a subpath on **Tailscale Funnel** or **Caddy** without taking over `/`.
+- **Low-latency streaming:** threaded `HTTP/1.1` server with `TCP_NODELAY`, chunked SSE forwarding, and zero external Python packages.
+
+---
+
+## Proxy Flow (`Basalt <-> cursor-custom-provider`)
 
 ```text
-Internet / Cursor / Browser
-            │
-            ▼
-  Tailscale Funnel (HTTPS :443)
-   ├── /                        ──► http://127.0.0.1:18080  (Basalt native UI & API)
-   └── /cursor-custom-provider  ──► http://127.0.0.1:18081  (cursor-custom-provider proxy)
-                                              │
-          ┌───────────────────────────────────┘
-          ▼
-  Request pipeline (18081 -> 18080):
-   1. Validate Authorization: Bearer <proxy_secret> + rate limit
-   2. Normalize path (strips optional /cursor-custom-provider prefix)
-   3. Translate model ID (strips optional model_prefix, e.g. local-qwen4 -> qwen4)
-   4. Strip prior proxy-injected thinking blocks from assistant history
-   5. Inject default_reasoning_effort (e.g. "high") if client omitted thinking controls
-   6. Forward POST /v1/chat/completions to Basalt (http://127.0.0.1:18080/v1)
-          │
-          ▼
-  Response pipeline (18080 -> 18081 -> Cursor):
-   1. Read SSE chunks from Basalt (delta.reasoning_content + delta.content + tool_calls)
-   2. Fold reasoning_content into delta.content using reasoning_display mode
-      (default: details_blockquote -> <details><summary>Thinking</summary> + > blockquote)
-   3. Auto-close </details> cleanly before content, tool_calls, finish_reason, or [DONE]
-   4. Stream chunked SSE directly to Cursor with TCP_NODELAY & no buffering
+Internet / Cursor IDE / Browser
+              │
+              ▼
+   Tailscale Funnel (HTTPS :443)
+    ├── /                        ──► http://127.0.0.1:18080  (Basalt native Web UI & API)
+    └── /cursor-custom-provider  ──► http://127.0.0.1:18081  (cursor-custom-provider proxy)
+                                                │
+           ┌────────────────────────────────────┘
+           ▼
+   Request pipeline (18081 -> 18080):
+    1. Validate Authorization: Bearer <proxy_secret> + optional per-IP rate limit
+    2. Normalize path (strips optional /cursor-custom-provider prefix)
+    3. Translate model ID (strips optional model_prefix, e.g. local-qwen4 -> qwen4)
+    4. Strip prior proxy-injected thinking blocks from assistant history
+    5. Inject default_reasoning_effort (e.g. "high") if client omitted thinking controls
+    6. Forward POST /v1/chat/completions to Basalt (http://127.0.0.1:18080/v1)
+           │
+           ▼
+   Response pipeline (18080 -> 18081 -> Cursor):
+    1. Read SSE chunks from Basalt (delta.reasoning_content, delta.content, tool_calls)
+    2. Fold reasoning_content into delta.content using reasoning_display
+       (default: <details><summary>Thinking</summary> + > blockquote)
+    3. Auto-close </details> cleanly before content, tool_calls, finish_reason, or [DONE]
+    4. Stream chunked SSE directly to Cursor with TCP_NODELAY & no proxy buffering
 ```
-
-### How to Start
-
-1. **Start Basalt** on port `18080` (default via Basalt Manager or `serve.server --port 18080`).
-
-2. **Create / edit `config.json`** (from `config.json.example`):
-
-   ```json
-   {
-     "port": 18081,
-     "target_base_url": "http://127.0.0.1:18080/v1",
-     "api_key": "<YOUR_BASALT_API_KEY>",
-     "model_prefix": "local-",
-     "tunnel_provider": "none",
-     "public_url": "https://<your-host>.ts.net",
-     "ngrok_authtoken": "",
-     "ngrok_domain": "",
-     "proxy_secret": "<YOUR_BASALT_API_KEY_OR_CUSTOM_SECRET>",
-     "rate_limit_per_min": 0,
-     "reasoning_display": "details_blockquote",
-     "default_reasoning_effort": "high",
-     "path_prefix": "/cursor-custom-provider"
-   }
-   ```
-
-   > Tip: Setting `proxy_secret` to the same key as Basalt lets you reuse one API key across both `/` (Basalt) and `/cursor-custom-provider` (proxy).
-
-3. **Start the proxy** (port `18081`):
-
-   - **Windows (PowerShell / CMD):**
-     ```powershell
-     python src/cursor_proxy.py
-     ```
-     Or double-click `scripts/run.bat`.
-   - **macOS / Linux:**
-     ```bash
-     ./scripts/run.sh
-     ```
-   - **Validate config:**
-     ```powershell
-     python src/test.py
-     ```
-
-4. **Expose via Tailscale Funnel (one-time setup, persists in background):**
-
-   ```powershell
-   # Default: route everything to Basalt (18080)
-   tailscale funnel --bg --https=443 --set-path=/ http://127.0.0.1:18080
-
-   # Dedicated path: route Cursor proxy to port 18081
-   tailscale funnel --bg --https=443 --set-path=/cursor-custom-provider http://127.0.0.1:18081
-
-   # Verify active routes
-   tailscale funnel status
-   ```
-
-5. **Configure Cursor (`Settings → Models → OpenAI API`):**
-
-   - **Override OpenAI Base URL:** `https://<your-host>.ts.net/cursor-custom-provider/v1`
-   - **OpenAI API Key:** your `proxy_secret`
-   - **Custom Model:** `qwen4`, `inkling`, `mistral` (or with `local-` prefix, e.g. `local-qwen4`)
-
-### Reasoning & Routing Options (`config.json` / Env Vars)
-
-| Key | Env Var | Default | Description |
-|---|---|---|---|
-| `reasoning_display` | `REASONING_DISPLAY` | `details_blockquote` | How `reasoning_content` is rendered in Cursor: `details_blockquote` (collapsed `<details>` with dimmed `>` blockquote inside), `details_open` (expanded `<details open>` + `>`), `details` (plain `<details>`), `blockquote` (`> *Thinking...*` + `---`), `think_tags` (`<think>...</think>`), `plain` (raw text), or `none` (pass through untouched). |
-| `default_reasoning_effort` | `DEFAULT_REASONING_EFFORT` | `""` | Injected as `reasoning_effort` (e.g. `high`, `xhigh`, `low`) only when the client omits thinking controls (`reasoning_effort`, `reasoning`, `enable_thinking`, `reasoning_budget`, and `chat_template_kwargs`). |
-| `path_prefix` | `PATH_PREFIX` | `/cursor-custom-provider` | Optional URL path prefix stripped by the proxy so both `/v1/...` and `/cursor-custom-provider/v1/...` work. |
-| `tunnel_provider` | `TUNNEL_PROVIDER` | `ngrok` | Set to `none` (or `direct`) when exposing the proxy via Tailscale Funnel, Caddy, or another reverse proxy. |
-
----
-
-## What problem does this solve?
-
-Cursor IDE has two main limitations when you want to use a custom provider (such as OpenRouter, Bynara, DeepSeek, etc.):
-
-1.  **"Access to private networks is forbidden"** — Cursor blocks `localhost` / `127.0.0.1` as custom API endpoints. cursor-custom-provider spins up a public HTTPS tunnel so Cursor can reach the proxy.
-2.  **"Model name is not valid"** — Cursor intercepts model names starting with `claude-` or `gpt-` and routes them to its native integrations. This proxy prefixes model names (e.g., `custom-claude-sonnet-4.6`) and translates them back before forwarding them to your provider.
-
----
-
-## Before & After
-
-### Without cursor-custom-provider
-Trying to use `glm-5.2` directly in Cursor fails because Cursor intercepts the model name and routes it to its native integration:
-
-![Without fix](assets/withoutfix.png)
-
-### With cursor-custom-provider
-Using the configured prefix (`nry-glm-5.2`) routes the request through your own provider and works correctly:
-
-![With fix](assets/withfix.png)
-
-The proxy translates `nry-glm-5.2` back to `glm-5.2` before forwarding it to your provider:
-
-![Proxy log](assets/clifix.png)
-
-> **Note:** The prefix is only needed for model names that Cursor intercepts or rejects natively (commonly `claude-*`, `gpt-*`, or `glm-*`). If a model already works directly with your provider in Cursor, you don't need to add the prefix.
-
----
-
-## Features
-
--   🔌 **Zero external Python dependencies** — Uses only the standard library (`http.server`, `urllib`, `subprocess`).
--   🌐 **Stable public URL** — ngrok static domain support, so you configure Cursor once and never touch it again.
--   🔄 **Model-name translation** — Adds a custom prefix (e.g., `nry-`) to bypass Cursor's model validation.
--   🔒 **Proxy authentication** — A `proxy_secret` prevents anyone with the public URL from burning your API credits.
--   🛡️ **Per-IP rate limiting** — A token-bucket rate limit to blunt abuse if the URL leaks.
--   🎨 **Polished CLI** — ANSI banner, bordered panels, spinner, and colored request logs for a better user experience.
-
----
-
-## How it works
-
-The following diagram illustrates the request flow through cursor-custom-provider:
-
-![Architecture Diagram](assets/architecture.png)
 
 ---
 
 ## Requirements
 
--   **Cursor Pro plan or higher** is required to use custom API keys / BYOK (Bring Your Own Key). The free tier does not expose the "Override OpenAI Base URL" option.
--   A **provider account** with an OpenAI-compatible endpoint and a valid API key.
--   Python 3.8 or newer.
--   An [ngrok](https://ngrok.com) account (free tier is enough) for a stable public URL, or fallback to Cloudflare / Pinggy.
+- **Cursor Pro plan or higher** (required for BYOK / Override OpenAI Base URL).
+- **Python 3.8+** (standard library only — no `pip install` needed).
+- An OpenAI-compatible backend (e.g. **Basalt** on port `18080`, LM Studio, vLLM, OpenRouter, etc.).
+- A public HTTPS entry point reachable by Cursor's backend: **Tailscale Funnel** (recommended for local GPUs), **Caddy**, **ngrok**, **Cloudflare Tunnel**, or **Pinggy**.
 
 ---
 
-## Quick Start
+## Quick Start (Basalt + Tailscale Funnel + Cursor)
 
-1.  **Clone the repository**
+### 1. Clone this fork
 
-    ```bash
-    git clone https://github.com/xFurti/cursor-custom-provider.git
-    cd cursor-custom-provider
-    ```
+```bash
+git clone https://github.com/LiuQBinh/cursor-custom-provider.git
+cd cursor-custom-provider
+```
 
-2.  **Copy the example config**
+### 2. Start Basalt on port `18080`
 
-    ```bash
-    cp config.json.example config.json
-    ```
+Start Basalt Manager (or `serve.server --port 18080`) and note your Basalt API key.
 
-3.  **Edit `config.json`**
+### 3. Create and edit `config.json`
 
-    ```json
-    {
-      "port": 8080,
-      "target_base_url": "YOUR_PROVIDER_URL_BASE",
-      "api_key": "YOUR_PROVIDER_API_KEY",
-      "model_prefix": "custom-",
-      "tunnel_provider": "ngrok",
-      "ngrok_authtoken": "YOUR_NGROK_AUTHTOKEN",
-      "ngrok_domain": "your-name.ngrok-free.app",
-      "proxy_secret": "GENERATE_A_SECRET_RANDOM_HERE",
-      "rate_limit_per_min": 30 //it  depends on your provider
-    }
-    ```
+```bash
+cp config.json.example config.json
+```
 
-    | Key | Description |
-    |---|---|
-    | `port` | Local port the proxy listens on. |
-    | `target_base_url` | Your provider's OpenAI-compatible base URL. |
-    | `api_key` | Your provider's API key. |
-    | `model_prefix` | Prefix added to model names in Cursor. Only required for models that Cursor intercepts natively (e.g. `claude-*`, `gpt-*`, `glm-*`). Models that already route correctly can be used without the prefix. |
-    | `tunnel_provider` | `ngrok`, `cloudflare`, or `pinggy`. |
-    | `ngrok_authtoken` | Your ngrok authtoken. |
-    | `ngrok_domain` | A static domain claimed in your ngrok dashboard. |
-    | `proxy_secret` | The secret Cursor must send as its "API Key". |
-    | `rate_limit_per_min` | Max requests per minute per IP (`0` = unlimited). |
+```json
+{
+  "port": 18081,
+  "target_base_url": "http://127.0.0.1:18080/v1",
+  "api_key": "<YOUR_BASALT_API_KEY>",
+  "model_prefix": "local-",
+  "tunnel_provider": "none",
+  "public_url": "https://<your-host>.ts.net",
+  "ngrok_authtoken": "",
+  "ngrok_domain": "",
+  "proxy_secret": "<YOUR_BASALT_API_KEY_OR_CUSTOM_SECRET>",
+  "rate_limit_per_min": 0,
+  "reasoning_display": "details_blockquote",
+  "default_reasoning_effort": "high",
+  "path_prefix": "/cursor-custom-provider"
+}
+```
 
-4.  **Run the proxy**
+> **Tip:** Setting `proxy_secret` to the same key as Basalt lets you reuse one API key across both `/` (Basalt) and `/cursor-custom-provider` (proxy). Never commit `config.json` (it is gitignored by default).
 
-    -   **Windows**: double-click `scripts/run.bat` or run `python src/cursor_proxy.py`
-    -   **macOS / Linux**:
-        ```bash
-        chmod +x scripts/run.sh
-        ./scripts/run.sh
-        ```
-        Or run directly with `python src/cursor_proxy.py`.
+### 4. Start the proxy (port `18081`)
 
-5.  **Configure Cursor**
+- **Windows (PowerShell / CMD):**
+  ```powershell
+  python src/cursor_proxy.py
+  ```
+  Or double-click `scripts/run.bat`.
+- **macOS / Linux:**
+  ```bash
+  chmod +x scripts/run.sh
+  ./scripts/run.sh
+  ```
+- **Validate configuration:**
+  ```powershell
+  python src/test.py
+  ```
 
-    1.  Open **Cursor Settings → Models**.
-    2.  Enable **OpenAI API**.
-    3.  In **API Key**, paste your `proxy_secret`.
-    4.  Click **Override OpenAI Base URL** and paste the URL shown in the terminal (e.g., `https://your-name.ngrok-free.app/v1`).
-    5.  Under **Models**, click **+ Add model** and type the model name with your prefix, e.g., `custom-claude-sonnet-4.6`.
+### 5. Configure Tailscale Funnel (one-time setup)
+
+```powershell
+# Default: route everything to Basalt (18080)
+tailscale funnel --bg --https=443 --set-path=/ http://127.0.0.1:18080
+
+# Subpath: route Cursor custom provider requests to the proxy (18081)
+tailscale funnel --bg --https=443 --set-path=/cursor-custom-provider http://127.0.0.1:18081
+
+# Verify active Funnel routes
+tailscale funnel status
+```
+
+Expected output:
+
+```text
+https://<your-host>.ts.net (Funnel on)
+|-- /                       proxy http://127.0.0.1:18080
+|-- /cursor-custom-provider proxy http://127.0.0.1:18081
+```
+
+### 6. Configure Cursor IDE
+
+1. Open **Cursor Settings → Models → OpenAI API**.
+2. Enable **OpenAI API Key** and paste your `proxy_secret`.
+3. Enable **Override OpenAI Base URL** and enter:
+   ```text
+   https://<your-host>.ts.net/cursor-custom-provider/v1
+   ```
+4. Click **+ Add Custom Model** and add your model ID (e.g. `qwen4`, `inkling`, `mistral`, or `local-qwen4`).
 
 ---
 
-## Tunnel Providers
+## Configuration Reference
 
-### ngrok (recommended)
+All keys in `config.json` can also be overridden via environment variables (useful for Docker).
 
-1.  Create a free account at [ngrok.com](https://ngrok.com).
-2.  Copy your **authtoken** from the dashboard.
-3.  Go to **Domains** and claim a free static domain (e.g., `your-name.ngrok-free.app`).
-4.  Fill both values into `config.json`.
+| Key | Env Var | Default | Description |
+|---|---|---|---|
+| `port` | `PORT` | `8080` | Local port the proxy listens on (e.g. `18081`). |
+| `target_base_url` | `TARGET_BASE_URL` | — | Upstream OpenAI-compatible base URL (e.g. `http://127.0.0.1:18080/v1`). |
+| `api_key` | `API_KEY` | `""` | Upstream provider API key. |
+| `model_prefix` | `MODEL_PREFIX` | `nry-` | Optional prefix stripped from model IDs before forwarding (models without the prefix are forwarded as-is). |
+| `proxy_secret` | `PROXY_SECRET` | `""` | Bearer secret required from Cursor (`Authorization: Bearer <proxy_secret>`). |
+| `rate_limit_per_min` | `RATE_LIMIT_PER_MIN` | `0` | Per-IP token-bucket rate limit (`0` = unlimited). |
+| `tunnel_provider` | `TUNNEL_PROVIDER` | `ngrok` | `none` / `direct` (Tailscale Funnel, Caddy, reverse proxy), `ngrok`, `cloudflare`, or `pinggy`. |
+| `public_url` | `PUBLIC_URL` | `""` | Public URL printed in the startup banner when `tunnel_provider` is `none`. |
+| `path_prefix` | `PATH_PREFIX` | `/cursor-custom-provider` | Optional URL path prefix stripped by the proxy so both `/v1/...` and `/cursor-custom-provider/v1/...` work. |
+| `reasoning_display` | `REASONING_DISPLAY` | `details_blockquote` | Thinking rendering mode in Cursor (see table below). |
+| `default_reasoning_effort` | `DEFAULT_REASONING_EFFORT` | `""` | Default `reasoning_effort` (`high`, `xhigh`, `low`, etc.) injected when the client omits thinking parameters. |
 
-### Cloudflare (fallback)
+### `reasoning_display` Modes
 
-Set `tunnel_provider` to `cloudflare`. The tool will download `cloudflared.exe` automatically on Windows. The URL changes on every restart, so you must update Cursor each time.
+| Mode | Output format | Behavior in Cursor |
+|---|---|---|
+| `details_blockquote` *(default)* | `<details><summary>Thinking</summary>` + `> ...` | Collapsible thinking block with dimmed blockquote text inside. |
+| `details_open` | `<details open><summary>Thinking</summary>` + `> ...` | Expanded while streaming so you watch reasoning live; click to collapse. |
+| `details` | `<details><summary>Thinking</summary>` + plain text | Collapsible block with standard text inside. |
+| `blockquote` | `> *Thinking...*\n> ...` + `---` | Always visible dimmed blockquote streaming live (not collapsible). |
+| `think_tags` | `<think>...</think>` | Wraps in `<think>` tags (note: current Cursor BYOK builds hide `<think>` blocks). |
+| `plain` | Raw text + `\n\n` | Plain text folded directly before the answer. |
+| `none` | Unmodified stream | Leaves `delta.reasoning_content` untouched without folding into `content`. |
 
-### Pinggy (fallback)
+---
 
-Set `tunnel_provider` to `pinggy`. Uses SSH reverse tunneling. Free sessions last 60 minutes.
+## Other Deployment Options
+
+- **Docker / Caddy:** `Dockerfile`, `docker-compose.yml`, and `Caddyfile` are included for running behind Caddy on a fixed hostname.
+- **Built-in tunnels:** Set `tunnel_provider` to `ngrok` (with `ngrok_authtoken` + optional static `ngrok_domain`), `cloudflare` (auto-downloads `cloudflared`), or `pinggy` (SSH reverse tunnel, 60-minute free sessions).
 
 ---
 
 ## Security
 
--   **Always set `proxy_secret`**. The public tunnel URL can be guessed or leaked; the secret ensures only Cursor can send requests through your proxy.
--   The proxy validates the `Authorization: Bearer <proxy_secret>` header on every request.
--   Client-facing errors are generic; full details are written only to `logs/proxy_log.txt`.
+- Always configure a strong `proxy_secret` whenever exposing the proxy publicly.
+- Client-facing HTTP errors return generic messages; detailed request/response logs are written locally to `logs/proxy_log.txt`.
+- `config.json` and `logs/` are gitignored to prevent leaking API keys.
 
 ---
 
-## ⚠️ Disclaimer
+## Credits & License
 
--   This tool is provided **as-is** for educational and personal use.
--   Bypassing Cursor's model routing may violate Cursor's Terms of Service. Use at your own risk.
--   The authors are not responsible for any account restrictions, API charges, or other issues arising from the use of this tool.
-
----
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).
+- Forked from [`xFurti/cursor-custom-provider`](https://github.com/xFurti/cursor-custom-provider) and customized for visible thinking and Basalt / Tailscale Funnel routing.
+- Licensed under the [MIT License](LICENSE). Use at your own risk; check your provider's and Cursor's Terms of Service.
