@@ -67,6 +67,10 @@ PROXY_SECRET = cfg("proxy_secret", "PROXY_SECRET")
 RATE_LIMIT_PER_MIN = int(cfg("rate_limit_per_min", "RATE_LIMIT_PER_MIN", 0))
 TUNNEL_PROVIDER = str(cfg("tunnel_provider", "TUNNEL_PROVIDER", "ngrok")).strip().lower()
 PUBLIC_URL = str(cfg("public_url", "PUBLIC_URL", "")).strip().rstrip("/")
+REASONING_DISPLAY = str(cfg("reasoning_display", "REASONING_DISPLAY", "details_blockquote")).strip().lower()
+DEFAULT_REASONING_EFFORT = str(cfg("default_reasoning_effort", "DEFAULT_REASONING_EFFORT", "")).strip().lower()
+_raw_path_prefix = str(cfg("path_prefix", "PATH_PREFIX", "/cursor-custom-provider")).strip().strip("/")
+PATH_PREFIX = f"/{_raw_path_prefix}" if _raw_path_prefix else ""
 
 ssh_process = None
 public_url = None
@@ -418,34 +422,119 @@ def start_tunnel():
     t = threading.Thread(target=read_output, daemon=True)
     t.start()
 
-def fold_reasoning_into_content(obj, state):
-    """Copy reasoning tokens into content so Cursor paints them as they arrive.
+_INJECTED_THINKING_RE = re.compile(
+    r"<details(?:\s+open)?>\s*<summary>Thinking</summary>\n\n.*?\n\n</details>\s*|"
+    r"<think>\n?.*?\n?</think>\s*|"
+    r"> \*Thinking\.\.\.\*\n(?:>[^\n]*\n)*\s*---\s*",
+    re.DOTALL,
+)
 
-    <think> tags stay hidden until the closing tag, which is why thinking
-    showed up as one occasional block. Plain content deltas render immediately.
-    """
+
+def strip_injected_thinking(messages):
+    """Remove proxy-injected thinking wrappers from prior assistant turns."""
+    if not isinstance(messages, list):
+        return
+    for msg in messages:
+        if not isinstance(msg, dict) or msg.get("role") != "assistant":
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            cleaned = _INJECTED_THINKING_RE.sub("", content)
+            if cleaned != content:
+                msg["content"] = cleaned
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                    cleaned = _INJECTED_THINKING_RE.sub("", part["text"])
+                    if cleaned != part["text"]:
+                        part["text"] = cleaned
+
+
+def apply_default_reasoning_effort(body):
+    """Inject default reasoning_effort when the client omits thinking controls."""
+    if not DEFAULT_REASONING_EFFORT:
+        return
+    tpl_kw = body.get("chat_template_kwargs")
+    tpl_has_thinking = isinstance(tpl_kw, dict) and any(
+        k in tpl_kw for k in ("reasoning_effort", "enable_thinking", "thinking")
+    )
+    if (
+        body.get("reasoning_effort") is None
+        and body.get("reasoning") is None
+        and body.get("enable_thinking") is None
+        and body.get("reasoning_budget") is None
+        and not tpl_has_thinking
+    ):
+        body["reasoning_effort"] = DEFAULT_REASONING_EFFORT
+
+
+def _reasoning_wrappers(mode):
+    if mode == "details_blockquote":
+        return "<details><summary>Thinking</summary>\n\n> ", "\n\n</details>\n\n", "\n\n</details>"
+    if mode == "details_open":
+        return "<details open><summary>Thinking</summary>\n\n> ", "\n\n</details>\n\n", "\n\n</details>"
+    if mode == "details":
+        return "<details><summary>Thinking</summary>\n\n", "\n\n</details>\n\n", "\n\n</details>"
+    if mode == "think_tags":
+        return "<think>\n", "\n</think>\n\n", "\n</think>"
+    if mode == "blockquote":
+        return "> *Thinking...*\n> ", "\n\n---\n\n", "\n\n---"
+    return "", "\n\n", ""
+
+
+def fold_reasoning_into_content(obj, state, mode=None):
+    """Copy reasoning tokens into content so Cursor paints them as they arrive."""
+    mode = (mode or REASONING_DISPLAY or "details").lower()
+    if obj.get("usage") is not None:
+        state["usage"] = obj["usage"]
     choices = obj.get("choices")
     if not isinstance(choices, list):
         return
+    open_tag, close_before_content, close_at_end = _reasoning_wrappers(mode)
     for choice in choices:
         delta = choice.get("delta")
         message = choice.get("message")
+        is_non_stream = not isinstance(delta, dict) and isinstance(message, dict)
         target = delta if isinstance(delta, dict) else message if isinstance(message, dict) else None
         if target is None:
             continue
+        state.setdefault("delta_keys", set()).update(target.keys())
+        if mode == "none":
+            if target.get("reasoning_content"):
+                state["reasoning_chars"] = state.get("reasoning_chars", 0) + len(target["reasoning_content"])
+            elif target.get("reasoning"):
+                state["reasoning_chars"] = state.get("reasoning_chars", 0) + len(target["reasoning"])
+            if target.get("content"):
+                state["content_chars"] = state.get("content_chars", 0) + len(target["content"])
+            continue
+
         reasoning = target.pop("reasoning_content", None)
         if reasoning is None:
             reasoning = target.pop("reasoning", None)
         content = target.get("content") or ""
         pieces = []
         if reasoning:
-            pieces.append(reasoning)
+            state["reasoning_chars"] = state.get("reasoning_chars", 0) + len(reasoning)
+            if not state.get("in_reasoning"):
+                if open_tag:
+                    pieces.append(open_tag)
+                state["in_reasoning"] = True
+            if mode in ("blockquote", "details_blockquote", "details_open"):
+                pieces.append(reasoning.replace("\n", "\n> "))
+            else:
+                pieces.append(reasoning)
             state["saw_reasoning"] = True
         if content:
-            if state.get("saw_reasoning") and not state.get("separated"):
-                pieces.append("\n\n")
-                state["separated"] = True
+            state["content_chars"] = state.get("content_chars", 0) + len(content)
+            if state.get("in_reasoning"):
+                if close_before_content:
+                    pieces.append(close_before_content)
+                state["in_reasoning"] = False
             pieces.append(content)
+        elif is_non_stream and state.get("in_reasoning"):
+            if close_at_end:
+                pieces.append(close_at_end)
+            state["in_reasoning"] = False
         if pieces:
             target["content"] = "".join(pieces)
 
@@ -453,9 +542,10 @@ def fold_reasoning_into_content(obj, state):
 class ReasoningToThink:
     """Rewrite an OpenAI SSE stream so thinking tokens are visible to Cursor."""
 
-    def __init__(self):
+    def __init__(self, mode=None):
         self.buf = b""
-        self.state = {"in_think": False}
+        self.mode = (mode or REASONING_DISPLAY or "details").lower()
+        self.state = {"in_reasoning": False}
 
     def feed(self, chunk):
         self.buf += chunk
@@ -486,6 +576,19 @@ class ReasoningToThink:
             return line + ending
         payload = stripped[5:].strip()
         if payload == b"[DONE]":
+            if self.mode != "none" and self.state.get("in_reasoning"):
+                _, _, close_at_end = _reasoning_wrappers(self.mode)
+                self.state["in_reasoning"] = False
+                if close_at_end:
+                    close_obj = {
+                        "id": "",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "",
+                        "choices": [{"index": 0, "delta": {"content": close_at_end}, "finish_reason": None}],
+                    }
+                    prefix = b"data: " + json.dumps(close_obj, ensure_ascii=False).encode("utf-8") + ending + ending
+                    return prefix + line + ending
             return line + ending
         try:
             obj = json.loads(payload.decode("utf-8"))
@@ -493,8 +596,33 @@ class ReasoningToThink:
             return line + ending
         if not isinstance(obj, dict):
             return line + ending
-        fold_reasoning_into_content(obj, self.state)
-        return b"data: " + json.dumps(obj, ensure_ascii=False).encode("utf-8") + ending
+
+        prefix = b""
+        if self.mode != "none" and self.state.get("in_reasoning"):
+            choices = obj.get("choices")
+            if isinstance(choices, list) and choices:
+                ch0 = choices[0]
+                delta = ch0.get("delta") if isinstance(ch0, dict) else None
+                has_reasoning = isinstance(delta, dict) and bool(delta.get("reasoning_content") or delta.get("reasoning"))
+                has_content = isinstance(delta, dict) and bool(delta.get("content"))
+                has_tools = isinstance(delta, dict) and bool(delta.get("tool_calls"))
+                has_finish = isinstance(ch0, dict) and ch0.get("finish_reason") is not None
+                if not has_reasoning and not has_content and (has_tools or has_finish):
+                    _, close_before_content, close_at_end = _reasoning_wrappers(self.mode)
+                    close_text = close_before_content if has_tools else close_at_end
+                    self.state["in_reasoning"] = False
+                    if close_text:
+                        close_obj = {
+                            "id": obj.get("id", ""),
+                            "object": obj.get("object", "chat.completion.chunk"),
+                            "created": obj.get("created", 0),
+                            "model": obj.get("model", ""),
+                            "choices": [{"index": 0, "delta": {"content": close_text}, "finish_reason": None}],
+                        }
+                        prefix = b"data: " + json.dumps(close_obj, ensure_ascii=False).encode("utf-8") + ending + ending
+
+        fold_reasoning_into_content(obj, self.state, mode=self.mode)
+        return prefix + b"data: " + json.dumps(obj, ensure_ascii=False).encode("utf-8") + ending
 
 
 def cleanup():
@@ -566,6 +694,12 @@ class BynaraProxyHandler(http.server.BaseHTTPRequestHandler):
                 return False
         return True
 
+    def _normalized_path(self):
+        path = self.path.split("?", 1)[0]
+        if PATH_PREFIX and (path == PATH_PREFIX or path.startswith(PATH_PREFIX + "/")):
+            path = path[len(PATH_PREFIX):] or "/"
+        return path
+
     def do_OPTIONS(self):
         log_to_file(f"[OPTIONS] Request from {self.address_string()} for {self.path}")
         self.send_response(200)
@@ -578,7 +712,8 @@ class BynaraProxyHandler(http.server.BaseHTTPRequestHandler):
         log_to_file(f"[GET] Request from {self.address_string()} for {self.path}")
         if not self._check_access():
             return
-        if self.path in ("/models", "/v1/models", "/v1/models/"):
+        req_path = self._normalized_path()
+        if req_path in ("/models", "/models/", "/v1/models", "/v1/models/"):
             url = f"{TARGET_BASE_URL}/models"
             req = urllib.request.Request(
                 url,
@@ -614,7 +749,8 @@ class BynaraProxyHandler(http.server.BaseHTTPRequestHandler):
         log_to_file(f"[POST] Request from {self.address_string()} for {self.path}")
         if not self._check_access():
             return
-        if self.path in ("/chat/completions", "/v1/chat/completions", "/v1/chat/completions/"):
+        req_path = self._normalized_path()
+        if req_path in ("/chat/completions", "/chat/completions/", "/v1/chat/completions", "/v1/chat/completions/"):
             content_length = int(self.headers.get('Content-Length', 0))
             post_data = self.rfile.read(content_length)
             
@@ -631,7 +767,21 @@ class BynaraProxyHandler(http.server.BaseHTTPRequestHandler):
                 translated_model = original_model[len(MODEL_PREFIX):]
             
             body["model"] = translated_model
+            strip_injected_thinking(body.get("messages"))
+            apply_default_reasoning_effort(body)
+            req_meta = {
+                "keys": sorted(body.keys()),
+                "stream": body.get("stream"),
+                "reasoning_effort": body.get("reasoning_effort"),
+                "reasoning": body.get("reasoning"),
+                "reasoning_budget": body.get("reasoning_budget"),
+                "enable_thinking": body.get("enable_thinking"),
+                "chat_template_kwargs": body.get("chat_template_kwargs"),
+                "tools": len(body.get("tools") or []),
+                "messages": len(body.get("messages") or []),
+            }
             log_to_file(f"[Proxy] Forwarding request: {original_model} -> {translated_model}")
+            log_to_file(f"[Debug] req={json.dumps(req_meta, ensure_ascii=False)}")
 
             req_data = json.dumps(body).encode('utf-8')
             req = urllib.request.Request(
@@ -657,14 +807,16 @@ class BynaraProxyHandler(http.server.BaseHTTPRequestHandler):
                         if header.lower() in ("content-length", "transfer-encoding", "content-type"):
                             continue
                         self.send_header(header, value)
-                    self.send_header("Content-Type", "text/event-stream")
+                    is_stream = bool(body.get("stream"))
+                    self.send_header("Content-Type", "text/event-stream" if is_stream else "application/json")
                     self.send_header("Transfer-Encoding", "chunked")
                     self.send_header("Access-Control-Allow-Origin", "*")
                     self.send_header("Cache-Control", "no-cache")
                     self.send_header("X-Accel-Buffering", "no")
                     self.end_headers()
 
-                    rewriter = ReasoningToThink() if body.get("stream") else None
+                    rewriter = ReasoningToThink() if is_stream else None
+                    non_stream_state = {}
                     if rewriter:
                         while True:
                             chunk = response.read(1024)
@@ -677,18 +829,26 @@ class BynaraProxyHandler(http.server.BaseHTTPRequestHandler):
                         if tail:
                             self._write_chunk(tail)
                         self._end_chunks()
+                        stats = rewriter.state
                     else:
                         raw = response.read()
                         try:
                             obj = json.loads(raw.decode("utf-8"))
-                            fold_reasoning_into_content(obj, {})
+                            fold_reasoning_into_content(obj, non_stream_state)
                             raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
                         except Exception:
                             pass
                         self._write_chunk(raw)
                         self._end_chunks()
+                        stats = non_stream_state
                     duration = time.time() - req_start
                     ui.log_request("POST", self.path, original_model, translated_model, response.status, duration)
+                    log_to_file(
+                        f"[Debug] resp reasoning_chars={stats.get('reasoning_chars', 0)} "
+                        f"content_chars={stats.get('content_chars', 0)} "
+                        f"delta_keys={sorted(stats.get('delta_keys', []))} "
+                        f"usage={json.dumps(stats.get('usage'), ensure_ascii=False)}"
+                    )
                     log_to_file(f"[POST] Streaming success for {translated_model}")
             except urllib.error.HTTPError as e:
                 err_data = e.read()
@@ -724,6 +884,9 @@ def run():
         f"Public URL:      {PUBLIC_URL or '(tunnel)'}",
         f"Provider:        {TARGET_BASE_URL}",
         f"Model prefix:    {MODEL_PREFIX or '(none)'}",
+        f"Path prefix:     {PATH_PREFIX or '(none)'}",
+        f"Reasoning UI:    {REASONING_DISPLAY}",
+        f"Default effort:  {DEFAULT_REASONING_EFFORT or '(provider default)'}",
         f"Authentication:  {auth_status}",
         f"Rate limit:      {RATE_LIMIT_PER_MIN if RATE_LIMIT_PER_MIN > 0 else 'unlimited'} req/min",
     ], ui.CYAN)
