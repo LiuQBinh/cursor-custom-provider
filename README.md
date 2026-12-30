@@ -33,30 +33,21 @@ When **Override OpenAI Base URL** is enabled in Cursor IDE:
 ## Proxy Flow (`Basalt <-> cursor-custom-provider`)
 
 ```text
-Internet / Cursor IDE / Browser
+Internet / Cursor IDE / Codex / Browser
               │
               ▼
    Tailscale Funnel (HTTPS :443)
-    ├── /     ──► http://127.0.0.1:18080  (Basalt native Web UI & API)
+    ├── /     ──► http://127.0.0.1:18080
     └── /ccp  ──► http://127.0.0.1:18081  (cursor-custom-provider proxy)
-                           │
-           ┌───────────────┘
-           ▼
-   Request pipeline (18081 -> 18080):
-    1. Validate Authorization: Bearer <proxy_secret> + optional per-IP rate limit
-    2. Normalize path (strips optional /ccp prefix)
-    3. Translate model ID (strips optional model_prefix, e.g. local-qwen4 -> qwen4)
-    4. Strip prior proxy-injected thinking blocks from assistant history
-    5. Inject default_reasoning_effort (e.g. "high") if client omitted thinking controls
-    6. Forward POST /v1/chat/completions to Basalt (http://127.0.0.1:18080/v1)
-           │
-           ▼
-   Response pipeline (18080 -> 18081 -> Cursor):
-    1. Read SSE chunks from Basalt (delta.reasoning_content, delta.content, tool_calls)
-    2. Fold reasoning_content into delta.content using reasoning_display
-       (default: <details><summary><code>💭 Thinking</code></summary> + > blockquote + timer)
-    3. Auto-close </details> cleanly before content, tool_calls, finish_reason, or [DONE]
-    4. Stream chunked SSE directly to Cursor with TCP_NODELAY & no proxy buffering
+                           │                         │
+                           │                         └──► Basalt /v1  (thinking fold for Cursor)
+                           ▼
+                 front door on :18080
+                   ├── /codex/v1/*   merged Codex provider
+                   │     ├── Basalt ids        ──► 127.0.0.1:18082
+                   │     └── opencode-go/<id>  ──► OpenCode Go
+                   └── / , /v1/* , /api/* , static
+                         ──► Basalt 127.0.0.1:18082
 ```
 
 ---
@@ -156,6 +147,19 @@ https://<your-host>.ts.net (Funnel on)
    https://<your-host>.ts.net/ccp/v1
    ```
 4. Click **+ Add Custom Model** and add your model ID (e.g. `qwen4`, `inkling`, `mistral`, or `local-qwen4`).
+
+---
+
+## Codex provider (`binh-tplink`)
+
+`src/codex_provider.py` is the live public process on `:18080`. Funnel `/` and `binh.tplinkdns.com:18080` both land here. `/` stays Basalt. Codex uses the separate base URL `/codex/v1`, accepts the existing Basalt bearer key, and merges two upstreams:
+
+- **Basalt** model ids stay unchanged (`mistral`, `qwen4`, `inkling`, `gemma`, …).
+- **OpenCode Go** model ids are published as `opencode-go/<id>` (for example `opencode-go/muse-ember-1.1`).
+
+Codex uses `GET /codex/v1/models` and `POST /codex/v1/responses`. OpenCode Go MCP tools are flattened on the way in and restored to `namespace` + bare `name` on the way out, so calls such as `mcp__cua_repl` / `js` reach the Codex router. Copy `codex_provider.json.example` to `codex_provider.json` and put the OpenCode Go key in `secrets/opencode-go.key`. Do not commit those files.
+
+`src/catalog_adapter.py` serves Codex catalog JSON on `127.0.0.1:18089`.
 
 ---
 

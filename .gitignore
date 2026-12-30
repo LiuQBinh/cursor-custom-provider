@@ -1,5 +1,7 @@
 # Ignora il file di configurazione con le credenziali reali
 config.json
+codex_provider.json
+secrets/
 
 # Ignora i log del proxy e del tunnel
 logs/

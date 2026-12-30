@@ -1,0 +1,12 @@
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 18080,
+  "public_base_url": "http://127.0.0.1:18080/codex/v1",
+  "basalt_base_url": "http://127.0.0.1:18082/v1",
+  "basalt_key_file": "C:/Users/luuqu/AppData/Local/Basalt/Manager/engine.key",
+  "client_key_file": "C:/Users/luuqu/AppData/Local/Basalt/Manager/engine.key",
+  "opencode_base_url": "https://opencode.ai/zen/go/v1",
+  "opencode_key_file": "secrets/opencode-go.key",
+  "opencode_prefix": "opencode-go/",
+  "opencode_session": "codex-desktop-session-01"
+}
